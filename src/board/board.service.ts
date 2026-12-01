@@ -12,7 +12,10 @@ import {
 } from './dto/response/get-category.response.dto.js';
 import { CreateUpdateBoardRequest } from './dto/request/create-update-board.request.dto.js';
 import { BOARD_ERROR } from './constants/board.error.js';
-import { NOTICE_CATEGORY_NAMES } from '../lab/constants/lab-board.constant.js';
+import {
+  NOTICE_CATEGORY_NAMES,
+  SERVICE_NOTICE_CATEGORY_NAME,
+} from '../lab/constants/lab-board.constant.js';
 
 @Injectable()
 export class BoardService {
@@ -41,6 +44,12 @@ export class BoardService {
       throw new ForbiddenException(BOARD_ERROR.USER_NOT_FOUND);
     }
 
+    const memberRole = labWithMember.lab_members[0].role;
+    const canWriteLabNotice =
+      memberRole === Role.PROFESSOR ||
+      memberRole === Role.LAB_LEADER ||
+      memberRole === Role.SUB_LEADER;
+
     const category = await this.prisma.board_categories.findMany({
       where: {
         OR: [{ lab_id: null }, { lab_id: BigInt(labId) }],
@@ -55,6 +64,7 @@ export class BoardService {
         const item: CategoryItemDto = {
           category_id: cur.id.toString(),
           category_name: cur.name,
+          canWrite: this.resolveCategoryCanWrite(cur.name, cur.lab_id, canWriteLabNotice),
         };
 
         if (cur.lab_id === null) acc.service.push(item);
@@ -64,6 +74,21 @@ export class BoardService {
       },
       { service: [], lab: [] } as GetCategoryResponseDto,
     );
+  }
+
+  private resolveCategoryCanWrite(
+    categoryName: string,
+    labId: bigint | null,
+    canWriteLabNotice: boolean,
+  ): boolean {
+    const isNotice = (NOTICE_CATEGORY_NAMES as readonly string[]).includes(categoryName);
+    if (!isNotice) return true; // 일반 게시판: 멤버면 작성 가능
+
+    // 마이랩 공지(서비스): 어드민 전용
+    if (labId === null || categoryName === SERVICE_NOTICE_CATEGORY_NAME) return false;
+
+    // 연구실 공지: 교수/랩장/부랩장
+    return canWriteLabNotice;
   }
 
   async getPost(userId: number, pid: number) {
