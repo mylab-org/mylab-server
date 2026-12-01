@@ -14,7 +14,10 @@ import { JoinLabResponseDto } from './dto/response/join-lab.response.dto.js';
 import { GetMembersResponseDto } from './dto/response/get-members.dto.js';
 import { ChangeRoleRequestDto } from './dto/request/change-role.request.dto.js';
 import { USER_ERROR } from '../user/constants/user.error.js';
-import { DEFAULT_LAB_BOARD_CATEGORY } from './constants/lab-board.constant.js';
+import {
+  DEFAULT_LAB_BOARD_CATEGORY,
+  DEFAULT_LAB_NOTICE_CATEGORY,
+} from './constants/lab-board.constant.js';
 import { GetLabResponseDto } from './dto/response/get-lab.response.dto.js';
 import { UpdateLabRequestDto } from './dto/request/update-lab.request.dto.js';
 import { LabLinkResponseDto } from './dto/response/lab-link.response.dto.js';
@@ -54,6 +57,14 @@ export class LabService {
         data: {
           name: DEFAULT_LAB_BOARD_CATEGORY.name,
           description: DEFAULT_LAB_BOARD_CATEGORY.description,
+          lab_id: lab.id,
+        },
+      });
+
+      await tx.board_categories.create({
+        data: {
+          name: DEFAULT_LAB_NOTICE_CATEGORY.name,
+          description: DEFAULT_LAB_NOTICE_CATEGORY.description,
           lab_id: lab.id,
         },
       });

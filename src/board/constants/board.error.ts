@@ -12,6 +12,8 @@ export const BOARD_ERROR_CODES = {
   LAB_NOT_FOUND: 'B009',
   ALREADY_LIKED: 'B010',
   LIKE_NOT_FOUND: 'B011',
+  NOTICE_PERMISSION_DENIED: 'B012',
+  SERVICE_NOTICE_WRITE_FORBIDDEN: 'B013',
 };
 
 export const BOARD_ERROR = {
@@ -69,5 +71,15 @@ export const BOARD_ERROR = {
     code: BOARD_ERROR_CODES.LIKE_NOT_FOUND,
     message: '좋아요 기록이 존재하지 않습니다.',
     status: HttpStatus.NOT_FOUND,
+  },
+  NOTICE_PERMISSION_DENIED: {
+    code: BOARD_ERROR_CODES.NOTICE_PERMISSION_DENIED,
+    message: '공지사항 작성 권한이 없습니다. (교수/랩장/부랩장만 가능)',
+    status: HttpStatus.FORBIDDEN,
+  },
+  SERVICE_NOTICE_WRITE_FORBIDDEN: {
+    code: BOARD_ERROR_CODES.SERVICE_NOTICE_WRITE_FORBIDDEN,
+    message: '서비스 공지는 어드민만 작성/수정/삭제할 수 있습니다.',
+    status: HttpStatus.FORBIDDEN,
   },
 };

@@ -8,6 +8,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { CreateUpdateCommentRequestDto } from './dto/request/create-update-comment.request.dto.js';
 import { COMMENT_ERROR } from './constants/comment.error.js';
 import { Prisma } from '@prisma/client';
+import { NOTICE_CATEGORY_NAMES } from '../lab/constants/lab-board.constant.js';
 
 const authorSelect = {
   select: {
@@ -147,8 +148,14 @@ export class CommentService {
 
   async createComment(userId: number, pid: number, dto: CreateUpdateCommentRequestDto) {
     // 1. 게시글 존재 확인 (선택 사항이지만 안전함)
-    const post = await this.prisma.posts.findUnique({ where: { id: BigInt(pid) } });
+    const post = await this.prisma.posts.findUnique({
+      where: { id: BigInt(pid) },
+      include: { categories: { select: { name: true } } },
+    });
     if (!post) throw new NotFoundException(COMMENT_ERROR.BOARD_NOT_FOUND);
+    if ((NOTICE_CATEGORY_NAMES as readonly string[]).includes(post.categories.name)) {
+      throw new ForbiddenException(COMMENT_ERROR.NOTICE_COMMENT_NOT_ALLOWED);
+    }
 
     await this.chkUserAccessComment(userId, Number(post.category_id));
 

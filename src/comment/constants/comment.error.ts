@@ -12,6 +12,7 @@ export const COMMENT_ERROR_CODES = {
   CATEGORIES_PERMISSION_DENIED: 'C009',
   LAB_NOT_FOUND: 'C010',
   COMMENT_DELETE: 'C011',
+  NOTICE_COMMENT_NOT_ALLOWED: 'C012',
 };
 
 export const COMMENT_ERROR = {
@@ -69,5 +70,10 @@ export const COMMENT_ERROR = {
     code: COMMENT_ERROR_CODES.COMMENT_DELETE,
     message: '삭제된 댓글입니다.',
     status: HttpStatus.BAD_REQUEST,
+  },
+  NOTICE_COMMENT_NOT_ALLOWED: {
+    code: COMMENT_ERROR_CODES.NOTICE_COMMENT_NOT_ALLOWED,
+    message: '공지사항에는 댓글을 작성할 수 없습니다.',
+    status: HttpStatus.FORBIDDEN,
   },
 };
