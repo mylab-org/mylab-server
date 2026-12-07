@@ -6,6 +6,12 @@ export class CategoryItemDto {
 
   @ApiProperty({ description: '카테고리 이름', example: '자유게시판' })
   category_name: string;
+
+  @ApiProperty({
+    description: '현재 사용자가 해당 카테고리에 글을 작성할 수 있는지',
+    example: true,
+  })
+  canWrite: boolean;
 }
 
 export class GetCategoryResponseDto {

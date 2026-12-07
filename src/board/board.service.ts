@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { Role } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service.js';
 import {
   CategoryItemDto,
@@ -11,6 +12,10 @@ import {
 } from './dto/response/get-category.response.dto.js';
 import { CreateUpdateBoardRequest } from './dto/request/create-update-board.request.dto.js';
 import { BOARD_ERROR } from './constants/board.error.js';
+import {
+  NOTICE_CATEGORY_NAMES,
+  SERVICE_NOTICE_CATEGORY_NAME,
+} from '../lab/constants/lab-board.constant.js';
 
 @Injectable()
 export class BoardService {
@@ -39,6 +44,12 @@ export class BoardService {
       throw new ForbiddenException(BOARD_ERROR.USER_NOT_FOUND);
     }
 
+    const memberRole = labWithMember.lab_members[0].role;
+    const canWriteLabNotice =
+      memberRole === Role.PROFESSOR ||
+      memberRole === Role.LAB_LEADER ||
+      memberRole === Role.SUB_LEADER;
+
     const category = await this.prisma.board_categories.findMany({
       where: {
         OR: [{ lab_id: null }, { lab_id: BigInt(labId) }],
@@ -53,6 +64,7 @@ export class BoardService {
         const item: CategoryItemDto = {
           category_id: cur.id.toString(),
           category_name: cur.name,
+          canWrite: this.resolveCategoryCanWrite(cur.name, cur.lab_id, canWriteLabNotice),
         };
 
         if (cur.lab_id === null) acc.service.push(item);
@@ -62,6 +74,21 @@ export class BoardService {
       },
       { service: [], lab: [] } as GetCategoryResponseDto,
     );
+  }
+
+  private resolveCategoryCanWrite(
+    categoryName: string,
+    labId: bigint | null,
+    canWriteLabNotice: boolean,
+  ): boolean {
+    const isNotice = (NOTICE_CATEGORY_NAMES as readonly string[]).includes(categoryName);
+    if (!isNotice) return true; // 일반 게시판: 멤버면 작성 가능
+
+    // 마이랩 공지(서비스): 어드민 전용
+    if (labId === null || categoryName === SERVICE_NOTICE_CATEGORY_NAME) return false;
+
+    // 연구실 공지: 교수/랩장/부랩장
+    return canWriteLabNotice;
   }
 
   async getPost(userId: number, pid: number) {
@@ -165,7 +192,11 @@ export class BoardService {
   }
 
   async createBoard(userId: number, categoryId: number, boardDto: CreateUpdateBoardRequest) {
-    await this.chkUserAccessBoard(userId, categoryId);
+    const category = await this.chkUserAccessBoard(userId, categoryId);
+    const isNotice = (NOTICE_CATEGORY_NAMES as readonly string[]).includes(category.name);
+    if (isNotice) {
+      await this.chkNoticeWritePermission(userId, category.lab_id);
+    }
 
     // 클라이언트가 목록 캐시에 바로 추가할 수 있도록 목록 조회(getBoard)와 같은 형태로 조회
     const post = await this.prisma.posts.create({
@@ -174,7 +205,7 @@ export class BoardService {
         content: boardDto.content,
         category_id: BigInt(categoryId),
         author_id: BigInt(userId),
-        is_anonymous: boardDto.isAnonymous ?? false,
+        is_anonymous: isNotice ? false : (boardDto.isAnonymous ?? false),
       },
       include: {
         author: {
@@ -212,7 +243,12 @@ export class BoardService {
   }
 
   async updateBoard(userId: number, pid: number, boardDto: CreateUpdateBoardRequest) {
-    await this.chkUserPostAuthor(userId, pid);
+    const noticeCategory = await this.getNoticeCategoryByPostId(pid);
+    if (noticeCategory) {
+      await this.chkNoticeWritePermission(userId, noticeCategory.lab_id);
+    } else {
+      await this.chkUserPostAuthor(userId, pid);
+    }
 
     // 2. 트랜잭션을 사용하여 게시글 수정 및 이미지 업데이트를 동시에 처리
     return this.prisma.$transaction(async (tx) => {
@@ -222,7 +258,7 @@ export class BoardService {
         data: {
           title: boardDto.title,
           content: boardDto.content,
-          is_anonymous: boardDto.isAnonymous,
+          is_anonymous: noticeCategory ? false : boardDto.isAnonymous,
           updated_at: new Date(), // 수동 업데이트 (스키마 설정에 따라 생략 가능)
         },
         include: {
@@ -272,7 +308,7 @@ export class BoardService {
 
       return {
         ...post,
-        is_mine: true, // chkUserPostAuthor를 통과했으므로 항상 작성자 본인
+        is_mine: post.author_id === BigInt(userId),
         author: post.is_anonymous
           ? { id: null, name: '익명', degree: null, lab_members: [] }
           : post.author,
@@ -281,7 +317,12 @@ export class BoardService {
   }
 
   async deleteBoard(userId: number, pid: number) {
-    await this.chkUserPostAuthor(userId, pid);
+    const noticeCategory = await this.getNoticeCategoryByPostId(pid);
+    if (noticeCategory) {
+      await this.chkNoticeWritePermission(userId, noticeCategory.lab_id);
+    } else {
+      await this.chkUserPostAuthor(userId, pid);
+    }
 
     // 2. 게시글 삭제 실행
     // 스키마에 onDelete: Cascade가 설정되어 있다면 posts만 지워도
@@ -355,6 +396,37 @@ export class BoardService {
       });
 
       if (!member) throw new ForbiddenException(BOARD_ERROR.CATEGORIES_PERMISSION_DENIED);
+    }
+
+    return category;
+  }
+
+  private async getNoticeCategoryByPostId(pid: number) {
+    const post = await this.prisma.posts.findUnique({
+      where: { id: BigInt(pid) },
+      select: { categories: { select: { name: true, lab_id: true } } },
+    });
+    if (!post) throw new NotFoundException(BOARD_ERROR.BOARD_NOT_FOUND);
+    if (!(NOTICE_CATEGORY_NAMES as readonly string[]).includes(post.categories.name)) return null;
+    return post.categories;
+  }
+
+  private async chkNoticeWritePermission(userId: number, labId: bigint | null) {
+    if (labId === null) {
+      throw new ForbiddenException(BOARD_ERROR.SERVICE_NOTICE_WRITE_FORBIDDEN);
+    }
+
+    const member = await this.prisma.lab_members.findFirst({
+      where: { user_id: BigInt(userId), lab_id: labId, left_at: null },
+    });
+    if (!member) throw new ForbiddenException(BOARD_ERROR.CATEGORIES_PERMISSION_DENIED);
+
+    if (
+      member.role !== Role.PROFESSOR &&
+      member.role !== Role.LAB_LEADER &&
+      member.role !== Role.SUB_LEADER
+    ) {
+      throw new ForbiddenException(BOARD_ERROR.NOTICE_PERMISSION_DENIED);
     }
   }
 
