@@ -110,7 +110,8 @@ export function ApiUpdateRental() {
     ApiBearerAuth(),
     ApiOperation({
       summary: '대여 시간 변경',
-      description: '본인 대여만 변경 가능. 기간 규칙과 겹침 검사는 대여와 동일.',
+      description:
+        '본인 대여만 변경 가능. 기간 규칙과 겹침 검사는 대여와 동일. 이미 시작된 대여는 시작 일시를 그대로 보내면 반납 일시만 변경(연장) 가능.',
     }),
     labIdParam,
     equipmentIdParam,

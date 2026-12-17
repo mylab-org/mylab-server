@@ -193,7 +193,7 @@ export class EquipmentService {
       throw new CommonException(EQUIPMENT_ERRORS.NOT_RENTAL_OWNER);
     }
 
-    const { startAt, endAt } = this.validateRentalPeriod(dto);
+    const { startAt, endAt } = this.validateRentalPeriod(dto, rental.start_at);
 
     const updated = await this.prisma.$transaction(
       async (tx) => {
@@ -428,13 +428,18 @@ export class EquipmentService {
     return rental;
   }
 
-  private validateRentalPeriod(dto: RentalRequestDto): { startAt: Date; endAt: Date } {
+  private validateRentalPeriod(
+    dto: RentalRequestDto,
+    currentStartAt?: Date,
+  ): { startAt: Date; endAt: Date } {
     const startAt = new Date(dto.startAt);
     const endAt = new Date(dto.endAt);
+    const isStartUnchanged = currentStartAt?.getTime() === startAt.getTime();
 
     if (
       endAt <= startAt ||
-      startAt.getTime() < Date.now() - RENTAL_START_GRACE_MS ||
+      endAt.getTime() <= Date.now() ||
+      (!isStartUnchanged && startAt.getTime() < Date.now() - RENTAL_START_GRACE_MS) ||
       endAt.getTime() - startAt.getTime() > MAX_RENTAL_DAYS * 86_400_000
     ) {
       throw new CommonException(EQUIPMENT_ERRORS.INVALID_RENTAL_PERIOD);
