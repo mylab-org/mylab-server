@@ -9,12 +9,20 @@ import { CreateScheduleResponseDto } from './dto/response/create-schedule.respon
 import { GetMonthlyScheduleResponseDto } from './dto/response/get-monthly-schedule.response.dto.js';
 import { UpdateScheduleRequestDto } from './dto/request/update-schedule.request.dto.js';
 import { GetRangeScheduleRequestDto } from './dto/request/get-range-schedule.request.dto.js';
+import { NotificationService } from '../notification/notification.service.js';
+import {
+  NOTIFICATION_REFERENCE,
+  NOTIFICATION_TYPE,
+} from '../notification/constants/notification.constant.js';
 
 const MAX_RANGE_DAYS = 42;
 
 @Injectable()
 export class CalendarService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private notificationService: NotificationService,
+  ) {}
 
   async createSchedule(
     userId: number,
@@ -181,10 +189,17 @@ export class CalendarService {
 
   async deleteSchedule(userId: number, labId: number, scheduleId: number): Promise<void> {
     await this.chkUserAccessLab(userId, labId);
-    await this.findScheduleOrThrow(labId, scheduleId);
+    const schedule = await this.findScheduleOrThrow(labId, scheduleId);
+    const participantUserIds = await this.findScheduleParticipantUserIds(scheduleId);
     await this.prisma.schedules.delete({
       where: { id_lab_id: { id: BigInt(scheduleId), lab_id: BigInt(labId) } },
     });
+    await this.notifyScheduleCancelled(
+      userId,
+      participantUserIds,
+      schedule,
+      `'${schedule.title}' 일정이 취소되었습니다.`,
+    );
   }
 
   async cancelOccurrence(
@@ -215,6 +230,41 @@ export class CalendarService {
       }
       throw e;
     }
+
+    const participantUserIds = await this.findScheduleParticipantUserIds(scheduleId);
+    await this.notifyScheduleCancelled(
+      userId,
+      participantUserIds,
+      schedule,
+      `'${schedule.title}' 일정이 취소되었습니다.`,
+    );
+  }
+
+  private async findScheduleParticipantUserIds(scheduleId: number): Promise<number[]> {
+    const participants = await this.prisma.schedule_participants.findMany({
+      where: { schedule_id: BigInt(scheduleId) },
+      select: { lab_members: { select: { user_id: true } } },
+    });
+    return participants.map((participant) => Number(participant.lab_members.user_id));
+  }
+
+  private async notifyScheduleCancelled(
+    actorId: number,
+    participantUserIds: number[],
+    schedule: { id: bigint; schedule_type: ScheduleType; title: string },
+    title: string,
+  ): Promise<void> {
+    await this.notificationService.createMany({
+      userIds: participantUserIds.filter((id) => id !== actorId),
+      type:
+        schedule.schedule_type === ScheduleType.MEETING
+          ? NOTIFICATION_TYPE.MEETING
+          : NOTIFICATION_TYPE.SCHEDULE,
+      title,
+      body: schedule.title,
+      referenceId: Number(schedule.id),
+      referenceType: NOTIFICATION_REFERENCE.SCHEDULE,
+    });
   }
 
   private async findOccurrencesInRange(

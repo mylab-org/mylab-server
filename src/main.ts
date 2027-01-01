@@ -36,6 +36,7 @@ async function bootstrap() {
     .addTag('개인 업무 및 미팅', 'task')
     .addTag('게시판', 'board')
     .addTag('연구실', 'labs')
+    .addTag('알림', 'notifications')
     .build();
 
   const document = SwaggerModule.createDocument(app, config);

@@ -12,6 +12,7 @@ import { CalendarModule } from './calendar/calendar.module.js';
 import { PaperModule } from './paper/paper.module.js';
 import { TaskModule } from './task/task.module.js';
 import { EquipmentModule } from './equipment/equipment.module.js';
+import { NotificationModule } from './notification/notification.module.js';
 
 @Module({
   imports: [
@@ -25,6 +26,7 @@ import { EquipmentModule } from './equipment/equipment.module.js';
     PaperModule,
     TaskModule,
     EquipmentModule,
+    NotificationModule,
   ],
   controllers: [AppController],
   providers: [AppService],

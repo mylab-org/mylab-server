@@ -9,6 +9,11 @@ import { CreateUpdateCommentRequestDto } from './dto/request/create-update-comme
 import { COMMENT_ERROR } from './constants/comment.error.js';
 import { Prisma } from '@prisma/client';
 import { NOTICE_CATEGORY_NAMES } from '../lab/constants/lab-board.constant.js';
+import { NotificationService } from '../notification/notification.service.js';
+import {
+  NOTIFICATION_REFERENCE,
+  NOTIFICATION_TYPE,
+} from '../notification/constants/notification.constant.js';
 
 const authorSelect = {
   select: {
@@ -44,7 +49,10 @@ type AnonymousContext = {
 
 @Injectable()
 export class CommentService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private notificationService: NotificationService,
+  ) {}
 
   async getComment(userId: number, pid: number): Promise<CommentView[]> {
     const post = await this.prisma.posts.findUnique({
@@ -160,11 +168,13 @@ export class CommentService {
     await this.chkUserAccessComment(userId, Number(post.category_id));
 
     // 2. 만약 대댓글(parentId가 있음)이라면 부모 댓글이 존재하는지 확인
+    let parentAuthorId: bigint | null = null;
     if (dto.parentId) {
       const parent = await this.prisma.comments.findUnique({
         where: { id: BigInt(dto.parentId) },
       });
       if (!parent) throw new NotFoundException(COMMENT_ERROR.PARENT_COMMENT_NOT_FOUND);
+      parentAuthorId = parent.author_id;
     }
 
     // 익명 게시글의 작성자는 '익명(글쓴이)'로 표시되므로 번호를 받지 않음
@@ -173,7 +183,7 @@ export class CommentService {
       await this.assignAnonymousNumber(post.id, BigInt(userId));
     }
 
-    return this.prisma.comments.create({
+    const comment = await this.prisma.comments.create({
       data: {
         content: dto.content,
         post_id: BigInt(pid),
@@ -182,6 +192,41 @@ export class CommentService {
         is_anonymous: dto.isAnonymous ?? false,
       },
     });
+
+    await this.notifyComment(userId, post, parentAuthorId);
+
+    return comment;
+  }
+
+  private async notifyComment(
+    actorId: number,
+    post: { id: bigint; author_id: bigint; title: string },
+    parentAuthorId: bigint | null,
+  ): Promise<void> {
+    const postAuthorId = Number(post.author_id);
+    const parentId = parentAuthorId !== null ? Number(parentAuthorId) : null;
+
+    if (parentId !== null && parentId !== actorId) {
+      await this.notificationService.createMany({
+        userIds: [parentId],
+        type: NOTIFICATION_TYPE.COMMENT,
+        title: '내 댓글에 답글이 달렸습니다.',
+        body: post.title,
+        referenceId: Number(post.id),
+        referenceType: NOTIFICATION_REFERENCE.POST,
+      });
+    }
+
+    if (postAuthorId !== actorId && postAuthorId !== parentId) {
+      await this.notificationService.createMany({
+        userIds: [postAuthorId],
+        type: NOTIFICATION_TYPE.COMMENT,
+        title: '내 게시글에 댓글이 달렸습니다.',
+        body: post.title,
+        referenceId: Number(post.id),
+        referenceType: NOTIFICATION_REFERENCE.POST,
+      });
+    }
   }
 
   async updateComment(userId: number, cid: number, dto: CreateUpdateCommentRequestDto) {

@@ -16,10 +16,18 @@ import {
   NOTICE_CATEGORY_NAMES,
   SERVICE_NOTICE_CATEGORY_NAME,
 } from '../lab/constants/lab-board.constant.js';
+import { NotificationService } from '../notification/notification.service.js';
+import {
+  NOTIFICATION_REFERENCE,
+  NOTIFICATION_TYPE,
+} from '../notification/constants/notification.constant.js';
 
 @Injectable()
 export class BoardService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private notificationService: NotificationService,
+  ) {}
 
   async getCategory(userId: number, labId: number): Promise<GetCategoryResponseDto> {
     const labWithMember = await this.prisma.labs.findUnique({
@@ -233,6 +241,10 @@ export class BoardService {
       },
     });
 
+    if (isNotice && category.lab_id !== null) {
+      await this.notifyLabNotice(userId, category.lab_id, Number(post.id), post.title);
+    }
+
     return {
       ...post,
       is_mine: true, // 방금 작성한 게시글이므로 항상 작성자 본인
@@ -240,6 +252,31 @@ export class BoardService {
         ? { id: null, name: '익명', degree: null, lab_members: [] }
         : post.author,
     };
+  }
+
+  private async notifyLabNotice(
+    authorId: number,
+    labId: bigint,
+    postId: number,
+    title: string,
+  ): Promise<void> {
+    const members = await this.prisma.lab_members.findMany({
+      where: {
+        lab_id: labId,
+        left_at: null,
+        user_id: { not: BigInt(authorId) },
+      },
+      select: { user_id: true },
+    });
+
+    await this.notificationService.createMany({
+      userIds: members.map((member) => Number(member.user_id)),
+      type: NOTIFICATION_TYPE.NOTICE,
+      title: '새 공지가 등록되었습니다.',
+      body: title,
+      referenceId: postId,
+      referenceType: NOTIFICATION_REFERENCE.POST,
+    });
   }
 
   async updateBoard(userId: number, pid: number, boardDto: CreateUpdateBoardRequest) {
