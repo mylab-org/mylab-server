@@ -125,6 +125,14 @@ export class NotificationService {
     const scheduleIds = rows
       .filter((row) => row.reference_type === NOTIFICATION_REFERENCE.SCHEDULE && row.reference_id)
       .map((row) => row.reference_id as bigint);
+    const requestIds = rows
+      .filter(
+        (row) => row.reference_type === NOTIFICATION_REFERENCE.EQUIPMENT_REQUEST && row.reference_id,
+      )
+      .map((row) => row.reference_id as bigint);
+    const paperIds = rows
+      .filter((row) => row.reference_type === NOTIFICATION_REFERENCE.PAPER && row.reference_id)
+      .map((row) => row.reference_id as bigint);
 
     const posts =
       postIds.length === 0
@@ -144,9 +152,25 @@ export class NotificationService {
             where: { id: { in: scheduleIds } },
             select: { id: true, lab_id: true },
           });
+    const requests =
+      requestIds.length === 0
+        ? []
+        : await this.prisma.equipment_requests.findMany({
+            where: { id: { in: requestIds } },
+            select: { id: true, lab_id: true },
+          });
+    const papers =
+      paperIds.length === 0
+        ? []
+        : await this.prisma.papers.findMany({
+            where: { id: { in: paperIds } },
+            select: { id: true, lab_id: true },
+          });
 
     const postMap = new Map(posts.map((post) => [post.id.toString(), post]));
     const scheduleMap = new Map(schedules.map((schedule) => [schedule.id.toString(), schedule]));
+    const requestMap = new Map(requests.map((request) => [request.id.toString(), request]));
+    const paperMap = new Map(papers.map((paper) => [paper.id.toString(), paper]));
 
     return rows.map((row) => {
       const referenceId = row.reference_id != null ? Number(row.reference_id) : null;
@@ -164,6 +188,20 @@ export class NotificationService {
       if (row.reference_type === NOTIFICATION_REFERENCE.SCHEDULE && row.reference_id) {
         const schedule = scheduleMap.get(row.reference_id.toString());
         if (schedule) labId = Number(schedule.lab_id);
+      }
+
+      if (row.reference_type === NOTIFICATION_REFERENCE.EQUIPMENT_REQUEST && row.reference_id) {
+        const request = requestMap.get(row.reference_id.toString());
+        if (request) labId = Number(request.lab_id);
+      }
+
+      if (row.reference_type === NOTIFICATION_REFERENCE.PAPER && row.reference_id) {
+        const paper = paperMap.get(row.reference_id.toString());
+        if (paper) labId = Number(paper.lab_id);
+      }
+
+      if (row.reference_type === NOTIFICATION_REFERENCE.LAB && row.reference_id) {
+        labId = Number(row.reference_id);
       }
 
       return {

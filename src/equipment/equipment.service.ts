@@ -13,6 +13,11 @@ import { ReviewEquipmentPurchasesRequestDto } from './dto/request/review-equipme
 import { EquipmentResponseDto } from './dto/response/equipment.response.dto.js';
 import { RentalResponseDto } from './dto/response/rental.response.dto.js';
 import { EquipmentPurchaseResponseDto } from './dto/response/equipment-purchase.response.dto.js';
+import { NotificationService } from '../notification/notification.service.js';
+import {
+  NOTIFICATION_REFERENCE,
+  NOTIFICATION_TYPE,
+} from '../notification/constants/notification.constant.js';
 
 const MAX_RENTAL_DAYS = 30;
 const RENTAL_START_GRACE_MS = 5 * 60 * 1000;
@@ -37,7 +42,10 @@ type PurchaseRow = Prisma.equipment_requestsGetPayload<{ include: typeof purchas
 
 @Injectable()
 export class EquipmentService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private notificationService: NotificationService,
+  ) {}
 
   // 비품 목록 조회 (진행 중/예정 대여 포함)
   async getEquipments(userId: number, labId: number): Promise<EquipmentResponseDto[]> {
@@ -281,6 +289,14 @@ export class EquipmentService {
       include: purchaseInclude,
     });
 
+    await this.notifyLabAdmins(userId, labId, {
+      type: NOTIFICATION_TYPE.EQUIPMENT,
+      title: '새 비품 구매 신청이 등록되었습니다.',
+      body: purchase.name,
+      referenceId: Number(purchase.id),
+      referenceType: NOTIFICATION_REFERENCE.EQUIPMENT_REQUEST,
+    });
+
     return this.toPurchaseResponse(purchase);
   }
 
@@ -334,6 +350,15 @@ export class EquipmentService {
   ): Promise<{ updatedCount: number }> {
     await this.chkUserPermission(userId, labId);
 
+    const pending = await this.prisma.equipment_requests.findMany({
+      where: {
+        id: { in: dto.requestIds.map((id) => BigInt(id)) },
+        lab_id: BigInt(labId),
+        status: EquipmentRequestStatus.PENDING,
+      },
+      select: { id: true, requester_id: true, name: true },
+    });
+
     const result = await this.prisma.equipment_requests.updateMany({
       where: {
         id: { in: dto.requestIds.map((id) => BigInt(id)) },
@@ -346,6 +371,19 @@ export class EquipmentService {
         reviewed_at: new Date(),
       },
     });
+
+    const approved = dto.status === EquipmentRequestStatus.APPROVED;
+    for (const purchase of pending) {
+      if (Number(purchase.requester_id) === userId) continue;
+      await this.notificationService.createMany({
+        userIds: [Number(purchase.requester_id)],
+        type: NOTIFICATION_TYPE.EQUIPMENT,
+        title: approved ? '비품 구매 신청이 승인되었습니다.' : '비품 구매 신청이 반려되었습니다.',
+        body: purchase.name,
+        referenceId: Number(purchase.id),
+        referenceType: NOTIFICATION_REFERENCE.EQUIPMENT_REQUEST,
+      });
+    }
 
     return { updatedCount: result.count };
   }
@@ -398,6 +436,33 @@ export class EquipmentService {
 
   private isAdmin(role: Role): boolean {
     return role === Role.PROFESSOR || role === Role.LAB_LEADER;
+  }
+
+  private async notifyLabAdmins(
+    actorId: number,
+    labId: number,
+    payload: {
+      type: string;
+      title: string;
+      body: string;
+      referenceId: number;
+      referenceType: string;
+    },
+  ): Promise<void> {
+    const admins = await this.prisma.lab_members.findMany({
+      where: {
+        lab_id: BigInt(labId),
+        left_at: null,
+        role: { in: [Role.PROFESSOR, Role.LAB_LEADER] },
+        user_id: { not: BigInt(actorId) },
+      },
+      select: { user_id: true },
+    });
+
+    await this.notificationService.createMany({
+      userIds: admins.map((admin) => Number(admin.user_id)),
+      ...payload,
+    });
   }
 
   private async findEquipmentOrThrow(labId: number, equipmentId: number) {

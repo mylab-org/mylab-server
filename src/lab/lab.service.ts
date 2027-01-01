@@ -23,12 +23,20 @@ import { UpdateLabRequestDto } from './dto/request/update-lab.request.dto.js';
 import { LabLinkResponseDto } from './dto/response/lab-link.response.dto.js';
 import { CreateLabLinkRequestDto } from './dto/request/create-lab-link.request.dto.js';
 import { UpdateLabLinkRequestDto } from './dto/request/update-lab-link.request.dto.js';
+import { NotificationService } from '../notification/notification.service.js';
+import {
+  NOTIFICATION_REFERENCE,
+  NOTIFICATION_TYPE,
+} from '../notification/constants/notification.constant.js';
 
 type PrismaClient = PrismaService | Prisma.TransactionClient;
 
 @Injectable()
 export class LabService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private notificationService: NotificationService,
+  ) {}
 
   // 신규 연구실 생성 요청
   async createLab(professorId: number, dto: CreateLabRequestDto): Promise<CreateLabResponseDto> {
@@ -193,7 +201,7 @@ export class LabService {
 
   // 초대 코드로 연구실 참여 요청
   async joinLab(userId: number, dto: JoinLabRequestDto): Promise<JoinLabResponseDto> {
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       // 유저가 소속된 연구실 있는지 체크
       await this.chkUserNotExistInLab(userId, tx);
 
@@ -230,6 +238,36 @@ export class LabService {
         labName: inviteCode.labs.name,
         role: membership.role,
       };
+    });
+
+    await this.notifyLabJoin(userId, result.labId, result.labName);
+    return result;
+  }
+
+  private async notifyLabJoin(userId: number, labId: number, labName: string): Promise<void> {
+    const [joiner, admins] = await Promise.all([
+      this.prisma.users.findUnique({
+        where: { id: BigInt(userId) },
+        select: { name: true },
+      }),
+      this.prisma.lab_members.findMany({
+        where: {
+          lab_id: BigInt(labId),
+          left_at: null,
+          role: { in: [Role.PROFESSOR, Role.LAB_LEADER] },
+          user_id: { not: BigInt(userId) },
+        },
+        select: { user_id: true },
+      }),
+    ]);
+
+    await this.notificationService.createMany({
+      userIds: admins.map((admin) => Number(admin.user_id)),
+      type: NOTIFICATION_TYPE.LAB,
+      title: '새 멤버가 연구실에 가입했습니다.',
+      body: joiner?.name ? `${joiner.name} · ${labName}` : labName,
+      referenceId: labId,
+      referenceType: NOTIFICATION_REFERENCE.LAB,
     });
   }
 

@@ -22,14 +22,15 @@ export class NotificationItemDto {
   @ApiProperty({
     example: 'POST',
     nullable: true,
-    description: '이동 대상 종류. POST: 게시글, SCHEDULE: 일정',
+    description:
+      '이동 대상 종류. POST: 게시글, SCHEDULE: 일정, EQUIPMENT_REQUEST: 비품 신청, LAB: 연구실, PAPER: 논문',
   })
   referenceType: string | null;
 
   @ApiProperty({
     example: 12,
     nullable: true,
-    description: '이동 대상 ID (게시글 ID 또는 일정 ID)',
+    description: '이동 대상 ID (게시글/일정/비품 신청/연구실/논문 ID)',
   })
   referenceId: number | null;
 

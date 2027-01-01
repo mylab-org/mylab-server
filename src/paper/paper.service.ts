@@ -19,6 +19,11 @@ import {
   DEFAULT_PAPER_STATUS,
 } from './constants/paper-status.constant.js';
 import type { PaperStatus } from './constants/paper-status.constant.js';
+import { NotificationService } from '../notification/notification.service.js';
+import {
+  NOTIFICATION_REFERENCE,
+  NOTIFICATION_TYPE,
+} from '../notification/constants/notification.constant.js';
 
 const paperInclude = {
   lab_members: {
@@ -48,7 +53,10 @@ type PaperWithRelations = Prisma.papersGetPayload<{ include: typeof paperInclude
 
 @Injectable()
 export class PaperService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private notificationService: NotificationService,
+  ) {}
 
   async createPaper(
     userId: number,
@@ -101,6 +109,11 @@ export class PaperService {
 
       return paper.id;
     });
+
+    await this.notifyPaperMembersAdded(userId, Number(paperId), dto.title, [
+      leadAuthorUserId,
+      ...participantUserIds,
+    ]);
 
     return this.getPaper(userId, labId, Number(paperId));
   }
@@ -156,9 +169,14 @@ export class PaperService {
     }
 
     let newLeadAuthorMemberId: bigint | undefined;
+    let addedLeadAuthorUserId: number | undefined;
     if (dto.leadAuthorUserId !== undefined) {
       const memberIdMap = await this.resolveLabMemberIds([dto.leadAuthorUserId], labId);
       newLeadAuthorMemberId = memberIdMap.get(dto.leadAuthorUserId)!;
+      const alreadyMember = paper.paper_members.some(
+        (pm) => pm.lab_member_id === newLeadAuthorMemberId,
+      );
+      if (!alreadyMember) addedLeadAuthorUserId = dto.leadAuthorUserId;
     }
 
     await this.prisma.$transaction(async (tx) => {
@@ -200,6 +218,10 @@ export class PaperService {
         });
       }
     });
+
+    if (addedLeadAuthorUserId !== undefined) {
+      await this.notifyPaperMembersAdded(userId, paperId, paper.title, [addedLeadAuthorUserId]);
+    }
 
     return this.getPaper(userId, labId, paperId);
   }
@@ -265,6 +287,8 @@ export class PaperService {
       }
       throw e;
     }
+
+    await this.notifyPaperMembersAdded(userId, paperId, paper.title, [dto.userId]);
 
     return this.getPaper(userId, labId, paperId);
   }
@@ -437,5 +461,21 @@ export class PaperService {
       schedule,
       createdAt: paper.created_at,
     };
+  }
+
+  private async notifyPaperMembersAdded(
+    actorId: number,
+    paperId: number,
+    paperTitle: string,
+    memberUserIds: number[],
+  ): Promise<void> {
+    await this.notificationService.createMany({
+      userIds: memberUserIds.filter((id) => id !== actorId),
+      type: NOTIFICATION_TYPE.PAPER,
+      title: '논문 멤버로 추가되었습니다.',
+      body: paperTitle,
+      referenceId: paperId,
+      referenceType: NOTIFICATION_REFERENCE.PAPER,
+    });
   }
 }
